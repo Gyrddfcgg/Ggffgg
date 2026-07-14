@@ -1,0 +1,202 @@
+-- Something Boss Fight - Inf Stamina Script
+-- Для использования с инжектором через LocalScript
+-- Совместим с современными Executors (использует getgenv())
+-- Вариант 1: Внедрение через заморозку значения стамины
+-- Вариант 2: Хуки метаметодов для перехвата операций
+
+local player = game.Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+
+-- Получение глобального окружения для совместимости с Executor'ами
+local getgenv = getgenv
+local getconnections = getconnections or function() return {} end
+local hookmetamethod = hookmetamethod or function() end
+local old_index = nil
+local old_namecall = nil
+
+-- Флаги для активации различных методов
+local USE_METAMETHOD_HOOKS = true  -- Использовать хуки метаметодов
+local USE_VALUE_FREEZE = true     -- Использовать заморозку значений
+
+-- Вспомогательная функция для поиска свойства стамины в объекте
+local function findStaminaProperty(obj)
+    if not obj then return nil end
+    
+    -- Проверяем, является ли объект Humanoid
+    if obj:IsA("Humanoid") then
+        return obj:FindFirstChild("Stamina") or obj:FindFirstChild("Sprint")
+    end
+    
+    -- Рекурсивно проверяем все дочерние объекты
+    for _, child in ipairs(obj:GetChildren()) do
+        if child:IsA("ValueBase") and (child.Name:lower():find("stamina") or child.Name:lower():find("sprint")) then
+            return child
+        end
+        local found = findStaminaProperty(child)
+        if found then return found end
+    end
+    return nil
+end
+
+-- Вариант 1: Заморозка значения стамины через task.spawn
+local function setupValueFreeze()
+    if not USE_VALUE_FREEZE then return end
+    
+    local staminaValue = findStaminaProperty(character)
+    
+    if staminaValue then
+        print("[Inf Stamina] Найдено значение стамины:", staminaValue.Name)
+        task.spawn(function()
+            while true do
+                if staminaValue:IsA("NumberValue") or staminaValue:IsA("NumberProperty") then
+                    staminaValue.Value = 100  -- Установка максимального значения
+                elseif staminaValue:IsA("NumberSequenceValue") then
+                    -- Для NumberSequenceValue устанавливаем максимальное значение
+                    staminaValue.Value = NumberSequence.new(100)
+                end
+                task.wait(0.01)  -- Маленькая задержка для предотвращения перегрузки
+            end
+        end)
+    else
+        -- Если не найдено напрямую, ищем в других местах
+        task.spawn(function()
+            while true do
+                -- Регулярный поиск стамины
+                local newStamina = findStaminaProperty(character)
+                if newStamina and newStamina:IsA("ValueBase") then
+                    print("[Inf Stamina] Найдено значение стамины в процессе:", newStamina.Name)
+                    task.spawn(function()
+                        while true do
+                            newStamina.Value = 100
+                            task.wait(0.01)
+                        end
+                    end)
+                    break
+                end
+                task.wait(1)  -- Попытка поиска каждую секунду
+            end
+        end)
+    end
+end
+
+-- Вариант 2: Хуки метаметодов (__index и __namecall)
+local function setupMetamethodHooks()
+    if not USE_METAMETHOD_HOOKS then return end
+    
+    -- Хук для __index - перехват доступа к свойствам объектов
+    local function indexHook(self, key)
+        if type(self) == "table" and key == "Stamina" then
+            -- Меняем доступ к стамине, возвращая 100
+            return 100
+        elseif type(self) == "table" and key == "Sprint" then
+            -- Перехват значения Sprint
+            return 100
+        end
+        -- Если не нашли нужные свойства, вызываем оригинальный __index
+        if old_index then
+            return old_index(self, key)
+        end
+        return nil
+    end
+    
+    -- Хук для __namecall - перехват вызовов методов
+    local function namecallHook(self, ...)
+        local method = getnamecallmethod()
+        
+        -- Если метод связан с проверкой/изменением стамины
+        if method:lower():find("stamina") or method:lower():find("sprint") or 
+           method:lower():find("take") or method:lower():find("damage") then
+            
+            -- Можно дополнить проверкой на реализацию конкретного метода
+            -- Возвращаем 100 для определенных проверок
+            if method == "Get" or method == "GetValue" then
+                -- Проверяем, если вызывается для стамины
+                local args = {...}
+                if #args > 0 and (type(args[1]) == "string" and (args[1]:lower():find("stamina") or args[1]:lower():find("sprint"))) then
+                    return 100
+                end
+            end
+        end
+        
+        -- Передаем вызов оригинальному методу
+        if old_namecall then
+            return old_namecall(self, ...)
+        end
+        return nil
+    end
+    
+    -- Сохраняем оригинальные функции
+    old_index = getmetatable(game).__index
+    old_namecall = getmetatable(game).__namecall
+    
+    -- Устанавливаем хуки
+    setmetatable(game, {
+        __index = indexHook,
+        __namecall = namecallHook
+    })
+    
+    print("[Inf Stamina] Метаметоды установлены")
+end
+
+-- Основная функция инициализации
+local function initInfStamina()
+    print("[Inf Stamina] Запуск модуля бесконечной стамины...")
+    
+    -- Выполняем оба варианта
+    if USE_VALUE_FREEZE then
+        print("[Inf Stamina] Активация заморозки значения стамины")
+        setupValueFreeze()
+    end
+    
+    if USE_METAMETHOD_HOOKS then
+        print("[Inf Stamina] Активация хуков метаметодов")
+        setupMetamethodHooks()
+    end
+    
+    -- Следим за изменением персонажа
+    player.CharacterAdded:Connect(function(newCharacter)
+        character = newCharacter
+        humanoid = character:WaitForChild("Humanoid")
+        if USE_VALUE_FREEZE then
+            setupValueFreeze()
+        end
+    end)
+    
+    print("[Inf Stamina] Модуль инициализирован успешно!")
+end
+
+-- Проверка наличия нужных сервисов и запуск
+task.spawn(function()
+    local success, err = pcall(initInfStamina)
+    if not success then
+        print("[ERROR] Ошибка при инициализации Inf Stamina:", err)
+    end
+end)
+
+-- Утилиты для отладки
+local Debug = {}
+function Debug.printStaminaProperties()
+    local character = player.Character or player.CharacterAdded:Wait()
+    print("Свойства стамины в персонаже:")
+    for _, child in ipairs(character:GetDescendants()) do
+        if child:IsA("ValueBase") then
+            local nameLower = child.Name:lower()
+            if nameLower:find("stamina") or nameLower:find("sprint") then
+                print("  - "..child.Name..": "..tostring(child.Value))
+            end
+        end
+    end
+end
+
+-- Экспорт утилит для отладки
+getgenv().InfStaminaDebug = Debug
+
+-- Дополнительная защита от ошибок
+local success, err = pcall(function()
+    -- Вместо команды "wait(0)" используем task.wait(0)
+    task.wait(0)
+end)
+
+print("[Inf Stamina] Скрипт загружен. Используйте InfStaminaDebug.printStaminaProperties() для отладки")
