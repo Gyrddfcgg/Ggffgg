@@ -1,202 +1,225 @@
--- Something Boss Fight - Inf Stamina Script
--- Для использования с инжектором через LocalScript
--- Совместим с современными Executors (использует getgenv())
--- Вариант 1: Внедрение через заморозку значения стамины
--- Вариант 2: Хуки метаметодов для перехвата операций
+-- Something Boss Fight - Inf Stamina
+-- PC-only ON/OFF button with respawn support
 
-local player = game.Players.LocalPlayer
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
-local character = player.Character or player.CharacterAdded:Wait()
-local humanoid = character:WaitForChild("Humanoid")
 
--- Получение глобального окружения для совместимости с Executor'ами
-local getgenv = getgenv
-local getconnections = getconnections or function() return {} end
-local hookmetamethod = hookmetamethod or function() end
-local old_index = nil
-local old_namecall = nil
+local environment = getgenv()
+environment.InfStaminaEnabled = environment.InfStaminaEnabled ~= false
 
--- Флаги для активации различных методов
-local USE_METAMETHOD_HOOKS = true  -- Использовать хуки метаметодов
-local USE_VALUE_FREEZE = true     -- Использовать заморозку значений
+local enabled = environment.InfStaminaEnabled
+local currentCharacter = player.Character or player.CharacterAdded:Wait()
+local freezeSession = 0
 
--- Вспомогательная функция для поиска свойства стамины в объекте
-local function findStaminaProperty(obj)
-    if not obj then return nil end
-    
-    -- Проверяем, является ли объект Humanoid
-    if obj:IsA("Humanoid") then
-        return obj:FindFirstChild("Stamina") or obj:FindFirstChild("Sprint")
-    end
-    
-    -- Рекурсивно проверяем все дочерние объекты
-    for _, child in ipairs(obj:GetChildren()) do
-        if child:IsA("ValueBase") and (child.Name:lower():find("stamina") or child.Name:lower():find("sprint")) then
-            return child
-        end
-        local found = findStaminaProperty(child)
-        if found then return found end
-    end
-    return nil
+local function isStaminaValue(object)
+	if not object or not object:IsA("ValueBase") then
+		return false
+	end
+
+	local name = object.Name:lower()
+
+	return name:find("stamina") ~= nil
+		or name:find("sprint") ~= nil
+		or name:find("energy") ~= nil
 end
 
--- Вариант 1: Заморозка значения стамины через task.spawn
-local function setupValueFreeze()
-    if not USE_VALUE_FREEZE then return end
-    
-    local staminaValue = findStaminaProperty(character)
-    
-    if staminaValue then
-        print("[Inf Stamina] Найдено значение стамины:", staminaValue.Name)
-        task.spawn(function()
-            while true do
-                if staminaValue:IsA("NumberValue") or staminaValue:IsA("NumberProperty") then
-                    staminaValue.Value = 100  -- Установка максимального значения
-                elseif staminaValue:IsA("NumberSequenceValue") then
-                    -- Для NumberSequenceValue устанавливаем максимальное значение
-                    staminaValue.Value = NumberSequence.new(100)
-                end
-                task.wait(0.01)  -- Маленькая задержка для предотвращения перегрузки
-            end
-        end)
-    else
-        -- Если не найдено напрямую, ищем в других местах
-        task.spawn(function()
-            while true do
-                -- Регулярный поиск стамины
-                local newStamina = findStaminaProperty(character)
-                if newStamina and newStamina:IsA("ValueBase") then
-                    print("[Inf Stamina] Найдено значение стамины в процессе:", newStamina.Name)
-                    task.spawn(function()
-                        while true do
-                            newStamina.Value = 100
-                            task.wait(0.01)
-                        end
-                    end)
-                    break
-                end
-                task.wait(1)  -- Попытка поиска каждую секунду
-            end
-        end)
-    end
+local function findStaminaValues(root)
+	local results = {}
+
+	if not root then
+		return results
+	end
+
+	for _, object in ipairs(root:GetDescendants()) do
+		if isStaminaValue(object) then
+			table.insert(results, object)
+		end
+	end
+
+	return results
 end
 
--- Вариант 2: Хуки метаметодов (__index и __namecall)
-local function setupMetamethodHooks()
-    if not USE_METAMETHOD_HOOKS then return end
-    
-    -- Хук для __index - перехват доступа к свойствам объектов
-    local function indexHook(self, key)
-        if type(self) == "table" and key == "Stamina" then
-            -- Меняем доступ к стамине, возвращая 100
-            return 100
-        elseif type(self) == "table" and key == "Sprint" then
-            -- Перехват значения Sprint
-            return 100
-        end
-        -- Если не нашли нужные свойства, вызываем оригинальный __index
-        if old_index then
-            return old_index(self, key)
-        end
-        return nil
-    end
-    
-    -- Хук для __namecall - перехват вызовов методов
-    local function namecallHook(self, ...)
-        local method = getnamecallmethod()
-        
-        -- Если метод связан с проверкой/изменением стамины
-        if method:lower():find("stamina") or method:lower():find("sprint") or 
-           method:lower():find("take") or method:lower():find("damage") then
-            
-            -- Можно дополнить проверкой на реализацию конкретного метода
-            -- Возвращаем 100 для определенных проверок
-            if method == "Get" or method == "GetValue" then
-                -- Проверяем, если вызывается для стамины
-                local args = {...}
-                if #args > 0 and (type(args[1]) == "string" and (args[1]:lower():find("stamina") or args[1]:lower():find("sprint"))) then
-                    return 100
-                end
-            end
-        end
-        
-        -- Передаем вызов оригинальному методу
-        if old_namecall then
-            return old_namecall(self, ...)
-        end
-        return nil
-    end
-    
-    -- Сохраняем оригинальные функции
-    old_index = getmetatable(game).__index
-    old_namecall = getmetatable(game).__namecall
-    
-    -- Устанавливаем хуки
-    setmetatable(game, {
-        __index = indexHook,
-        __namecall = namecallHook
-    })
-    
-    print("[Inf Stamina] Метаметоды установлены")
+local function setStaminaValue(stamina)
+	if not stamina or not stamina.Parent then
+		return
+	end
+
+	pcall(function()
+		if stamina:IsA("NumberValue") or stamina:IsA("IntValue") then
+			stamina.Value = 100
+		elseif stamina:IsA("NumberSequenceValue") then
+			stamina.Value = NumberSequence.new(100)
+		end
+	end)
 end
 
--- Основная функция инициализации
-local function initInfStamina()
-    print("[Inf Stamina] Запуск модуля бесконечной стамины...")
-    
-    -- Выполняем оба варианта
-    if USE_VALUE_FREEZE then
-        print("[Inf Stamina] Активация заморозки значения стамины")
-        setupValueFreeze()
-    end
-    
-    if USE_METAMETHOD_HOOKS then
-        print("[Inf Stamina] Активация хуков метаметодов")
-        setupMetamethodHooks()
-    end
-    
-    -- Следим за изменением персонажа
-    player.CharacterAdded:Connect(function(newCharacter)
-        character = newCharacter
-        humanoid = character:WaitForChild("Humanoid")
-        if USE_VALUE_FREEZE then
-            setupValueFreeze()
-        end
-    end)
-    
-    print("[Inf Stamina] Модуль инициализирован успешно!")
+local function startValueFreeze(character)
+	freezeSession += 1
+	local thisSession = freezeSession
+
+	task.spawn(function()
+		while thisSession == freezeSession and character == currentCharacter do
+			if enabled and character and character.Parent then
+				local staminaValues = findStaminaValues(character)
+
+				for _, stamina in ipairs(staminaValues) do
+					setStaminaValue(stamina)
+				end
+
+				local backpack = player:FindFirstChildOfClass("Backpack")
+
+				if backpack then
+					local backpackValues = findStaminaValues(backpack)
+
+					for _, stamina in ipairs(backpackValues) do
+						setStaminaValue(stamina)
+					end
+				end
+
+				local guiValues = findStaminaValues(playerGui)
+
+				for _, stamina in ipairs(guiValues) do
+					setStaminaValue(stamina)
+				end
+			end
+
+			task.wait(0.05)
+		end
+	end)
 end
 
--- Проверка наличия нужных сервисов и запуск
-task.spawn(function()
-    local success, err = pcall(initInfStamina)
-    if not success then
-        print("[ERROR] Ошибка при инициализации Inf Stamina:", err)
-    end
+-- Clean up old GUI if exists
+local oldGui = playerGui:FindFirstChild("InfStaminaToggle")
+if oldGui then
+	oldGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "InfStaminaToggle"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = false
+screenGui.DisplayOrder = 999999
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = playerGui
+
+local button = Instance.new("TextButton")
+button.Name = "ToggleButton"
+button.Size = UDim2.fromOffset(150, 46)
+button.Position = UDim2.new(1, -170, 0.5, -23)
+button.BackgroundColor3 = Color3.fromRGB(30, 170, 90)
+button.BorderSizePixel = 0
+button.AutoButtonColor = false
+button.Font = Enum.Font.GothamBold
+button.TextColor3 = Color3.fromRGB(255, 255, 255)
+button.TextSize = 14
+button.Text = "⚡ STAMINA: ON"
+button.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 10)
+corner.Parent = button
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 255, 255)
+stroke.Transparency = 0.65
+stroke.Thickness = 1.5
+stroke.Parent = button
+
+local gradient = Instance.new("UIGradient")
+gradient.Rotation = 90
+gradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(190, 190, 190))
+})
+gradient.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.82),
+	NumberSequenceKeypoint.new(1, 1)
+})
+gradient.Parent = button
+
+local function updateButton()
+	environment.InfStaminaEnabled = enabled
+
+	if enabled then
+		button.Text = "⚡ STAMINA: ON"
+		button.BackgroundColor3 = Color3.fromRGB(30, 170, 90)
+	else
+		button.Text = "⚡ STAMINA: OFF"
+		button.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
+	end
+end
+
+button.MouseButton1Click:Connect(function()
+	enabled = not enabled
+	updateButton()
+
+	if enabled and currentCharacter then
+		startValueFreeze(currentCharacter)
+	else
+		freezeSession += 1
+	end
 end)
 
--- Утилиты для отладки
-local Debug = {}
-function Debug.printStaminaProperties()
-    local character = player.Character or player.CharacterAdded:Wait()
-    print("Свойства стамины в персонаже:")
-    for _, child in ipairs(character:GetDescendants()) do
-        if child:IsA("ValueBase") then
-            local nameLower = child.Name:lower()
-            if nameLower:find("stamina") or nameLower:find("sprint") then
-                print("  - "..child.Name..": "..tostring(child.Value))
-            end
-        end
-    end
-end
+-- Dragging
+local dragging = false
+local dragStart = nil
+local startPosition = nil
 
--- Экспорт утилит для отладки
-getgenv().InfStaminaDebug = Debug
-
--- Дополнительная защита от ошибок
-local success, err = pcall(function()
-    -- Вместо команды "wait(0)" используем task.wait(0)
-    task.wait(0)
+button.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		dragStart = input.Position
+		startPosition = button.Position
+	end
 end)
 
-print("[Inf Stamina] Скрипт загружен. Используйте InfStaminaDebug.printStaminaProperties() для отладки")
+button.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local delta = input.Position - dragStart
+
+		button.Position = UDim2.new(
+			startPosition.X.Scale,
+			startPosition.X.Offset + delta.X,
+			startPosition.Y.Scale,
+			startPosition.Y.Offset + delta.Y
+		)
+	end
+end)
+
+player.CharacterAdded:Connect(function(newCharacter)
+	currentCharacter = newCharacter
+	newCharacter:WaitForChild("Humanoid")
+
+	task.wait(1)
+
+	if enabled then
+		startValueFreeze(newCharacter)
+	end
+end)
+
+player.CharacterRemoving:Connect(function(removingCharacter)
+	if removingCharacter == currentCharacter then
+		freezeSession += 1
+	end
+end)
+
+updateButton()
+
+-- Start freezing if enabled and character exists
+if enabled and currentCharacter and currentCharacter.Parent then
+	startValueFreeze(currentCharacter)
+end
+
+screenGui.Enabled = UserInputService.KeyboardEnabled
+	and UserInputService.MouseEnabled
+
+print("- made by ai")
