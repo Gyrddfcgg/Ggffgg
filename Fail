@@ -1,16 +1,16 @@
--- Something Boss Fight - Inf Stamina
--- PC-only ON/OFF button with respawn support
+-- Something Boss Fight - Inf Stamina (PC: P, Phone: always on)
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+
+local isPhone = not UserInputService.KeyboardEnabled or not UserInputService.MouseEnabled
 
 local environment = getgenv()
 environment.InfStaminaEnabled = environment.InfStaminaEnabled ~= false
 
-local enabled = environment.InfStaminaEnabled
+local enabled = isPhone or environment.InfStaminaEnabled
 local currentCharacter = player.Character or player.CharacterAdded:Wait()
 local freezeSession = 0
 
@@ -78,12 +78,6 @@ local function startValueFreeze(character)
 						setStaminaValue(stamina)
 					end
 				end
-
-				local guiValues = findStaminaValues(playerGui)
-
-				for _, stamina in ipairs(guiValues) do
-					setStaminaValue(stamina)
-				end
 			end
 
 			task.wait(0.05)
@@ -91,110 +85,26 @@ local function startValueFreeze(character)
 	end)
 end
 
--- Clean up old GUI if exists
-local oldGui = playerGui:FindFirstChild("InfStaminaToggle")
-if oldGui then
-	oldGui:Destroy()
+-- PC: P key toggle
+if not isPhone then
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then return end
+		if input.KeyCode == Enum.KeyCode.P then
+			enabled = not enabled
+			environment.InfStaminaEnabled = enabled
+
+			if enabled then
+				if currentCharacter and currentCharacter.Parent then
+					startValueFreeze(currentCharacter)
+				end
+			else
+				freezeSession += 1
+			end
+		end
+	end)
 end
 
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "InfStaminaToggle"
-screenGui.ResetOnSpawn = false
-screenGui.IgnoreGuiInset = false
-screenGui.DisplayOrder = 999999
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.Parent = playerGui
-
-local button = Instance.new("TextButton")
-button.Name = "ToggleButton"
-button.Size = UDim2.fromOffset(150, 46)
-button.Position = UDim2.new(1, -170, 0.5, -23)
-button.BackgroundColor3 = Color3.fromRGB(30, 170, 90)
-button.BorderSizePixel = 0
-button.AutoButtonColor = false
-button.Font = Enum.Font.GothamBold
-button.TextColor3 = Color3.fromRGB(255, 255, 255)
-button.TextSize = 14
-button.Text = "⚡ STAMINA: ON"
-button.Parent = screenGui
-
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 10)
-corner.Parent = button
-
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(255, 255, 255)
-stroke.Transparency = 0.65
-stroke.Thickness = 1.5
-stroke.Parent = button
-
-local gradient = Instance.new("UIGradient")
-gradient.Rotation = 90
-gradient.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(190, 190, 190))
-})
-gradient.Transparency = NumberSequence.new({
-	NumberSequenceKeypoint.new(0, 0.82),
-	NumberSequenceKeypoint.new(1, 1)
-})
-gradient.Parent = button
-
-local function updateButton()
-	environment.InfStaminaEnabled = enabled
-
-	if enabled then
-		button.Text = "⚡ STAMINA: ON"
-		button.BackgroundColor3 = Color3.fromRGB(30, 170, 90)
-	else
-		button.Text = "⚡ STAMINA: OFF"
-		button.BackgroundColor3 = Color3.fromRGB(185, 55, 55)
-	end
-end
-
-button.MouseButton1Click:Connect(function()
-	enabled = not enabled
-	updateButton()
-
-	if enabled and currentCharacter then
-		startValueFreeze(currentCharacter)
-	else
-		freezeSession += 1
-	end
-end)
-
--- Dragging
-local dragging = false
-local dragStart = nil
-local startPosition = nil
-
-button.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		dragging = true
-		dragStart = input.Position
-		startPosition = button.Position
-	end
-end)
-
-button.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		dragging = false
-	end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-		local delta = input.Position - dragStart
-
-		button.Position = UDim2.new(
-			startPosition.X.Scale,
-			startPosition.X.Offset + delta.X,
-			startPosition.Y.Scale,
-			startPosition.Y.Offset + delta.Y
-		)
-	end
-end)
-
+-- Respawn
 player.CharacterAdded:Connect(function(newCharacter)
 	currentCharacter = newCharacter
 	newCharacter:WaitForChild("Humanoid")
@@ -212,14 +122,9 @@ player.CharacterRemoving:Connect(function(removingCharacter)
 	end
 end)
 
-updateButton()
-
--- Start freezing if enabled and character exists
+-- Auto-start
 if enabled and currentCharacter and currentCharacter.Parent then
 	startValueFreeze(currentCharacter)
 end
-
-screenGui.Enabled = UserInputService.KeyboardEnabled
-	and UserInputService.MouseEnabled
 
 print("- made by ai")
