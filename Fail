@@ -1,130 +1,244 @@
--- Something Boss Fight - Inf Stamina (PC: P, Phone: always on)
+-- Something Boss Fight - Ultimate
 
-local Players = game:GetService("Players")
+local RepStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local player = game:GetService("Players").LocalPlayer
 
-local player = Players.LocalPlayer
+-- Статусы
+local ndEnabled = false
+local ndRunning = false
 
-local isPhone = not UserInputService.KeyboardEnabled or not UserInputService.MouseEnabled
+local infEnabled = false
+local infRunning = false
 
-local environment = getgenv()
-environment.InfStaminaEnabled = environment.InfStaminaEnabled ~= false
-
-local enabled = isPhone or environment.InfStaminaEnabled
-local currentCharacter = player.Character or player.CharacterAdded:Wait()
-local freezeSession = 0
-
-local function isStaminaValue(object)
-	if not object or not object:IsA("ValueBase") then
-		return false
-	end
-
-	local name = object.Name:lower()
-
-	return name:find("stamina") ~= nil
-		or name:find("sprint") ~= nil
-		or name:find("energy") ~= nil
+-- GUI
+-- Выбираем родителя для GUI
+local guiParent
+local success, cg = pcall(function() return game:GetService("CoreGui") end)
+if success and cg then
+    guiParent = cg
+else
+    local pg = player:FindFirstChild("PlayerGui")
+    if pg then
+        guiParent = pg
+    end
 end
 
-local function findStaminaValues(root)
-	local results = {}
+local gui = Instance.new("ScreenGui")
+gui.Name = "SBF"
+gui.ResetOnSpawn = false
+if guiParent then
+    gui.Parent = guiParent
+end
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	if not root then
-		return results
-	end
+local main = Instance.new("Frame")
+main.BackgroundColor3 = Color3.fromRGB(0, 150, 191)
+main.BorderSizePixel = 0
+main.Position = UDim2.new(1, -130, 0.5, -22)
+main.Size = UDim2.new(0, 120, 0, 44)
+main.Active = true
+main.Draggable = true
+main.Parent = gui
 
-	for _, object in ipairs(root:GetDescendants()) do
-		if isStaminaValue(object) then
-			table.insert(results, object)
-		end
-	end
+local label = Instance.new("TextLabel")
+label.BackgroundTransparency = 1
+label.Size = UDim2.new(1, 0, 1, 0)
+label.Font = Enum.Font.SourceSans
+label.Text = "R Y G"
+label.TextColor3 = Color3.fromRGB(255, 255, 255)
+label.TextScaled = true
+label.TextWrapped = true
+label.Parent = main
 
-	return results
+-- ============================================================
+-- 1. NO DAMAGE (R) — 10 секунд
+-- ============================================================
+local function startND()
+    if ndRunning then return end
+    ndRunning = true
+    ndEnabled = true
+
+    task.spawn(function()
+        for i = 100, 0, -1 do
+            if not ndRunning or not ndEnabled then break end
+            pcall(function()
+                RepStorage.Events.Rolling_iFrames:FireServer()
+            end)
+            label.Text = "ND:" .. math.floor(i * 0.1)
+            task.wait(0.1)
+        end
+        ndRunning = false
+        ndEnabled = false
+        label.Text = "R Y G"
+    end)
 end
 
-local function setStaminaValue(stamina)
-	if not stamina or not stamina.Parent then
-		return
-	end
-
-	pcall(function()
-		if stamina:IsA("NumberValue") or stamina:IsA("IntValue") then
-			stamina.Value = 100
-		elseif stamina:IsA("NumberSequenceValue") then
-			stamina.Value = NumberSequence.new(100)
-		end
-	end)
+local function stopND()
+    ndRunning = false
+    ndEnabled = false
+    label.Text = "R Y G"
 end
 
-local function startValueFreeze(character)
-	freezeSession += 1
-	local thisSession = freezeSession
+-- ============================================================
+-- 2. AUTO BUFF (Y) — разово, 2-3 баффа за нажатие
+-- ============================================================
 
-	task.spawn(function()
-		while thisSession == freezeSession and character == currentCharacter do
-			if enabled and character and character.Parent then
-				local staminaValues = findStaminaValues(character)
+-- Собираем ВСЕ ремоуты баффов
+local allBuffs = {}
 
-				for _, stamina in ipairs(staminaValues) do
-					setStaminaValue(stamina)
-				end
-
-				local backpack = player:FindFirstChildOfClass("Backpack")
-
-				if backpack then
-					local backpackValues = findStaminaValues(backpack)
-
-					for _, stamina in ipairs(backpackValues) do
-						setStaminaValue(stamina)
-					end
-				end
-			end
-
-			task.wait(0.05)
-		end
-	end)
+for _, v in ipairs(RepStorage:GetDescendants()) do
+    if v:IsA("RemoteEvent") and v.Parent then
+        local n = v.Name
+        if n == "ApplyBuff" or n == "ApplyBuff1" or n == "ApplyBuff2" or n == "ApplyBuff3" or n == "ApplyBuff1_2"
+        or n == "Heal" or n == "Heal1" or n == "Heal2" or n == "Heal3"
+        or n == "AddDefense" or n == "CounterDefense" or n == "Defense" or n == "ApplyDefBuff"
+        or n == "PowerCharged" then
+            table.insert(allBuffs, v)
+        end
+    end
 end
 
--- PC: P key toggle
-if not isPhone then
-	UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if gameProcessed then return end
-		if input.KeyCode == Enum.KeyCode.P then
-			enabled = not enabled
-			environment.InfStaminaEnabled = enabled
-
-			if enabled then
-				if currentCharacter and currentCharacter.Parent then
-					startValueFreeze(currentCharacter)
-				end
-			else
-				freezeSession += 1
-			end
-		end
-	end)
+-- Функция получения баффов (разово)
+local function giveBuffs()
+    if #allBuffs == 0 then return end
+    
+    -- Выбираем 2-3 случайных разных ремоута
+    local count = math.min(math.random(2, 3), #allBuffs)
+    local used = {}
+    
+    for i = 1, count do
+        local idx
+        repeat
+            idx = math.random(1, #allBuffs)
+        until not used[idx]
+        used[idx] = true
+        
+        local remote = allBuffs[idx]
+        pcall(function()
+            if remote.Parent and remote.Parent.Parent and remote.Parent.Parent.Name == "ChainsBinder" then
+                remote:FireServer(math.random(1, 2))
+            else
+                remote:FireServer()
+            end
+        end)
+        task.wait(0.1)
+    end
 end
 
--- Respawn
-player.CharacterAdded:Connect(function(newCharacter)
-	currentCharacter = newCharacter
-	newCharacter:WaitForChild("Humanoid")
+-- ============================================================
+-- 3. INF STAMINA (G) — поиск как в том скрипте
+-- ============================================================
 
-	task.wait(1)
+-- Поиск значения стамины через потомков
+local function findStaminaValue(root)
+    if not root then return nil end
+    for _, child in ipairs(root:GetDescendants()) do
+        if child:IsA("ValueBase") then
+            local n = child.Name:lower()
+            if n:find("stamina") or n:find("sprint") or n:find("energy") then
+                return child
+            end
+        end
+    end
+    return nil
+end
 
-	if enabled then
-		startValueFreeze(newCharacter)
-	end
+-- Поиск всех значений стамины
+local function findAllStamina(root)
+    local r = {}
+    if not root then return r end
+    for _, child in ipairs(root:GetDescendants()) do
+        if child:IsA("ValueBase") then
+            local n = child.Name:lower()
+            if n:find("stamina") or n:find("sprint") or n:find("energy") then
+                table.insert(r, child)
+            end
+        end
+    end
+    return r
+end
+
+local function startINF()
+    if infRunning then return end
+    infRunning = true
+    infEnabled = true
+    label.Text = "STAMINA"
+
+    task.spawn(function()
+        while infRunning and infEnabled do
+            local c = player.Character
+            if c then
+                for _, v in ipairs(findAllStamina(c)) do
+                    pcall(function()
+                        if v:IsA("NumberValue") or v:IsA("IntValue") then
+                            v.Value = 100
+                        elseif v:IsA("NumberSequenceValue") then
+                            v.Value = NumberSequence.new(100)
+                        end
+                    end)
+                end
+            end
+            -- Рюкзак
+            local bp = player:FindFirstChildOfClass("Backpack")
+            if bp then
+                for _, v in ipairs(findAllStamina(bp)) do
+                    pcall(function()
+                        if v:IsA("NumberValue") or v:IsA("IntValue") then
+                            v.Value = 100
+                        end
+                    end)
+                end
+            end
+            task.wait(0.2)
+        end
+    end)
+end
+
+local function stopINF()
+    infRunning = false
+    infEnabled = false
+    label.Text = "R Y G"
+end
+
+-- ============================================================
+-- ХОТКЕИ
+-- ============================================================
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    
+    -- R: No Damage
+    if input.KeyCode == Enum.KeyCode.R then
+        if ndEnabled then stopND() else startND() end
+    end
+    
+    -- Y: Buff (разово)
+    if input.KeyCode == Enum.KeyCode.Y then
+        local txt = label.Text
+        label.Text = "BUFF"
+        task.spawn(function()
+            giveBuffs()
+            if not ndEnabled and not infEnabled then
+                label.Text = "R Y G"
+            else
+                label.Text = txt
+            end
+        end)
+    end
+    
+    -- G: Inf Stamina
+    if input.KeyCode == Enum.KeyCode.G then
+        if infEnabled then stopINF() else startINF() end
+    end
 end)
 
-player.CharacterRemoving:Connect(function(removingCharacter)
-	if removingCharacter == currentCharacter then
-		freezeSession += 1
-	end
+-- ============================================================
+-- РЕСПАВН
+-- ============================================================
+player.CharacterAdded:Connect(function()
+    task.wait(2)
+    if ndEnabled then startND() end
+    if infEnabled then startINF() end
 end)
 
--- Auto-start
-if enabled and currentCharacter and currentCharacter.Parent then
-	startValueFreeze(currentCharacter)
-end
-
-print("- made by ai")
+print("[SBF Ultimate] R-NoDMG Y-Buff G-Stamina")
